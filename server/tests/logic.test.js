@@ -68,12 +68,24 @@ test('resolveKey accepts a well-formed key and stays inside the storage root', (
   assert.ok(absolute.startsWith(storage.STORAGE_DIR));
 });
 
-test('artifact responses force download and forbid caching', () => {
-  const headers = storage.responseHeaders('documents/00000000-0000-4000-8000-000000000000.jpg');
-  assert.equal(headers['Content-Type'], 'image/jpeg');
-  assert.equal(headers['Content-Disposition'], 'attachment');
-  assert.match(headers['Cache-Control'], /no-store/);
-  assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+test('artifact responses forbid caching and re-sniffing', () => {
+  const key = 'documents/00000000-0000-4000-8000-000000000000.jpg';
+
+  const inline = storage.responseHeaders(key);
+  assert.equal(inline['Content-Type'], 'image/jpeg');
+  assert.equal(inline['Content-Disposition'], 'inline');
+  assert.match(inline['Cache-Control'], /no-store/);
+  assert.equal(inline['X-Content-Type-Options'], 'nosniff');
+  assert.equal(inline['Cross-Origin-Resource-Policy'], 'same-origin');
+
+  assert.equal(storage.responseHeaders(key, { download: true })['Content-Disposition'], 'attachment');
+});
+
+test('a scriptable extension can never produce response headers', () => {
+  // The key shape check rejects .html/.svg, so nothing renderable can be stored
+  // even if a record were tampered with directly in the database.
+  assert.throws(() => storage.responseHeaders('documents/00000000-0000-4000-8000-000000000000.html'));
+  assert.throws(() => storage.responseHeaders('documents/00000000-0000-4000-8000-000000000000.svg'));
 });
 
 // --- Face verification -----------------------------------------------------

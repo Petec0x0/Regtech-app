@@ -17,6 +17,29 @@ import DocumentUploadFieldset from 'components/DocumentUploadFieldset';
 import PersonalInfoFieldset from 'components/PersonalInfoFieldset';
 import { dataFromImage } from 'utils/dataFromImage';
 import * as faceapi from 'face-api.js';
+import placeholderPng from 'images/placeholder.png';
+import placeholderWebm from 'images/placeholder.webm';
+import { api } from '../api';
+import { ACCEPTED_DOCUMENT_TYPES } from 'components/DocumentUploadFieldset';
+
+/**
+ * face-api models are loaded once per session. Both the document handler and the
+ * video handler used to call loadFromUri for all five networks independently,
+ * re-downloading several megabytes on a shopper's phone partway through the form.
+ */
+let faceModelsReady = null;
+const loadFaceModels = () => {
+  if (!faceModelsReady) {
+    faceModelsReady = Promise.all([
+      faceapi.nets.ssdMobilenetv1.loadFromUri('/models'),
+      faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
+      faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
+      faceapi.nets.faceRecognitionNet.loadFromUri('/models'),
+      faceapi.nets.faceExpressionNet.loadFromUri('/models'),
+    ]);
+  }
+  return faceModelsReady;
+};
 
 
 const CustomerOnboarding = () => {
@@ -51,7 +74,7 @@ const CustomerOnboarding = () => {
     const [error, setError] = useState(false);
     const [errorMsg, setErroMsg] = useState("");
     const [onboardingSuccess, setOnboardingSuccess] = useState(false);
-    const [videoSource, setVideoSource] = useState(require('images/placeholder.webm'));
+    const [videoSource, setVideoSource] = useState(placeholderWebm);
     const [isDocProcessing, setIsDocProcessing] = useState(false);
     const [docProcessingMsg, setDocProcessingMsg] = useState({});
     const [isVidProcessing, setIsVidProcessing] = useState(false);
@@ -159,12 +182,7 @@ const CustomerOnboarding = () => {
             return;
         }
         async function doFaceDetection() {
-            await faceapi.nets.ssdMobilenetv1.loadFromUri('/models');
-            await faceapi.nets.tinyFaceDetector.loadFromUri('/models');
-            await faceapi.nets.faceLandmark68Net.loadFromUri('/models');
-            await faceapi.nets.faceRecognitionNet.loadFromUri('/models');
-            await faceapi.nets.faceExpressionNet.loadFromUri('/models');
-
+            await loadFaceModels();
 
             console.log(imageCanvasRef.current);
             vidFaceDetection.current = await faceapi.detectSingleFace(imageCanvasRef.current, new faceapi.TinyFaceDetectorOptions())
@@ -182,13 +200,22 @@ const CustomerOnboarding = () => {
             extractFace(imageCanvasRef.current, x, y, width, height);
 
             if (docFaceDetection.current && vidFaceDetection.current) {
-                setVidProcessingMsg({message: 'Face detected, comparing faces...', category: 'primary'});
-                // Using Euclidean distance to comapare face descriptions
+                setVidProcessingMsg({ message: 'Face detected, comparing faces…', category: 'primary' });
+                // Using Euclidean distance to compare face descriptions
                 const distance = faceapi.euclideanDistance(docFaceDetection.current.descriptor, vidFaceDetection.current.descriptor);
+                const percentage = Math.round(100 - distance * 100);
                 setIsVidProcessing(false);
-                setVidProcessingMsg({message: `Validation: ${Math.round(100-(distance*100))}%`, category: 'success'});
-                setFaceComparePercentage(Math.round(100-(distance*100)));
-                console.log(distance);
+                /**
+                 * Wording matters here. This used to read "Validation: N%", which
+                 * an applicant could reasonably take to mean the check had passed.
+                 * It is a local, on-device preview only and has no bearing on the
+                 * outcome; the reviewer sees the server-side verification state.
+                 */
+                setVidProcessingMsg({
+                    message: `Face comparison on this device: ${percentage}%. This is a preview only — your submission is checked during review.`,
+                    category: 'info',
+                });
+                setFaceComparePercentage(percentage);
             }
         }
 
@@ -257,11 +284,7 @@ const CustomerOnboarding = () => {
         // Get face from the uploaded document
         setDocProcessingMsg({message: 'Extracting face from the uploaded document!', category: 'primary'});
         // load Models
-        await faceapi.nets.ssdMobilenetv1.loadFromUri('/models');
-        await faceapi.nets.tinyFaceDetector.loadFromUri('/models');
-        await faceapi.nets.faceLandmark68Net.loadFromUri('/models');
-        await faceapi.nets.faceRecognitionNet.loadFromUri('/models');
-        await faceapi.nets.faceExpressionNet.loadFromUri('/models');
+        await loadFaceModels();
         /**
          * convert selected document to object url and assign 
          * it to the image placeholder designated for it
@@ -290,62 +313,57 @@ const CustomerOnboarding = () => {
     }
 
     // Handling the form submission
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
-        // make sure none of the inputs is empty
-        const isAnyFromEmpty = Object.values(formInputData).every(x => x === null || x === '');
-        if (isAnyFromEmpty) {
-            setErroMsg("Please fill all the required fields");
-            setError(true);
-        } else {
-            /**
-             * make sure a document was uploaded and
-             * a video was recorded
-             */
-            // 
-            if ((Object.keys(videoFile).length === 0)) {
-                setErroMsg("Please record a 5 seconds video in step 2");
-                setError(true);
-            } else if (!(selectedDocument)) {
-                setErroMsg("Please select a document in Step 1");
-                setError(true);
-            } else {
-                setError(false);
-                setSubmitted(true);
-                const formData = new FormData();
-                // append the customer selected document to the form data
-                formData.append('document', selectedDocument);
-                // append the recorded video to the form data
-                formData.append('video', videoFile, videoFile.name);
-                // append captured image to the form data
-                formData.append('thumbnail', thumbnailFile);
-                // append customerLink to the form data
-                formData.append('linkId', customerLink);
-                // apend validation percentage
-                formData.append('validaition', faceComparePercentage);
-                // append the rest of the form input data
-                Object.keys(formInputData).map((key, index) => {
-                    return formData.append(key, formInputData[key]);
-                });
 
-                // send form data as post request to the server
-                (async () => {
-                    const rawResponse = await fetch('/api/onboarding/upload', {
-                        method: 'POST',
-                        body: formData
-                    });
-                    const content = await rawResponse.json();
-                    // stop the progress bar
-                    setSubmitted(false);
-                    // check if there is an error in the response
-                    if (content.error) {
-                        setErroMsg(content.message);
-                        setError(true);
-                    } else {
-                        setOnboardingSuccess(true);
-                    }
-                })();
-            }
+        // `every` only blocks submission when *all* fields are blank, so a form
+        // with seven empty fields and one letter in it used to pass this check.
+        const missing = Object.entries(formInputData).filter(([, value]) => value === null || value === '');
+        if (missing.length) {
+            setErroMsg('Please complete every field in step 3');
+            setError(true);
+            return;
+        }
+
+        if (!selectedDocument) {
+            setErroMsg('Please select a document in step 1');
+            setError(true);
+            return;
+        }
+
+        if (!ACCEPTED_DOCUMENT_TYPES.includes(selectedDocument.type)) {
+            setErroMsg('Your document must be a JPEG, PNG or WebP image');
+            setError(true);
+            return;
+        }
+
+        if (!videoFile || !thumbnailFile) {
+            setErroMsg('Please record a 5 second video in step 2');
+            setError(true);
+            return;
+        }
+
+        setError(false);
+        setSubmitted(true);
+
+        const formData = new FormData();
+        formData.append('document', selectedDocument);
+        formData.append('video', videoFile, videoFile.name || 'liveness.webm');
+        formData.append('thumbnail', thumbnailFile, 'thumbnail.jpg');
+        formData.append('linkId', customerLink);
+        // Sent as a claim for audit purposes only. It is not, and cannot be, the
+        // verification result — see services/faceVerification.js on the server.
+        formData.append('clientMatchPercentage', String(faceComparePercentage));
+        Object.entries(formInputData).forEach(([key, value]) => formData.append(key, value));
+
+        try {
+            await api.submitOnboarding(formData);
+            setOnboardingSuccess(true);
+        } catch (err) {
+            setErroMsg(err.message || 'Submission failed, please try again');
+            setError(true);
+        } finally {
+            setSubmitted(false);
         }
     }
 
@@ -406,8 +424,8 @@ const CustomerOnboarding = () => {
                         currentStep={currentStep}
                     />
 
-                    <img style={{ visibility: 'hidden' }} id="documentToImagePlaceholder" ref={docImageRef} src={require('images/placeholder.png')} alt="Document Placeholder" />
-                    <img style={{ visibility: 'hidden' }} id="videoToImagePlaceholder" ref={imageCanvasRef} src={require('images/placeholder.png')} alt="Canvas" />
+                    <img style={{ visibility: 'hidden' }} id="documentToImagePlaceholder" ref={docImageRef} src={placeholderPng} alt="Document Placeholder" />
+                    <img style={{ visibility: 'hidden' }} id="videoToImagePlaceholder" ref={imageCanvasRef} src={placeholderPng} alt="Canvas" />
                     <video style={{ visibility: 'hidden' }} ref={videoRef} key={videoSource} width="320" height="240" controls>
                         <source src={videoSource} type="video/mp4" />
                     </video>
@@ -417,7 +435,7 @@ const CustomerOnboarding = () => {
                     // show a success alert message if onboardingSuccess
                     (onboardingSuccess) ? (
                         <AlertMessage
-                            message={`Thank you for onboarding yourself`}
+                            message="Thank you. Your documents have been submitted and are now under review."
                             category="success"
                         />
                     ) : ""

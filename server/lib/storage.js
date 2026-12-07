@@ -98,8 +98,15 @@ function resolveKey(key) {
   return absolute;
 }
 
-/** Response headers for an artifact: inline, correct type, never reusable. */
-function responseHeaders(key) {
+/**
+ * Response headers for an artifact.
+ *
+ * Inline is safe here precisely because the store can only ever contain types
+ * resolved by magic-byte sniffing (JPEG, PNG, WebP, WebM, MP4, MOV) — SVG and
+ * HTML are refused on upload, so nothing scriptable can render in this origin.
+ * `?download=1` switches to attachment for an explicit save.
+ */
+function responseHeaders(key, { download = false } = {}) {
   const ext = path.extname(resolveKey(key)).toLowerCase();
   const type = SAFE_RESPONSE_TYPE[ext];
   if (!type) throw new Error('No safe content type for artifact');
@@ -107,10 +114,9 @@ function responseHeaders(key) {
     'Content-Type': type,
     // no-store: KYC material must not land in browser or proxy caches.
     'Cache-Control': 'private, no-store, max-age=0, must-revalidate',
-    // Forces download instead of rendering, so an uploaded document can never
-    // execute in the application's origin.
-    'Content-Disposition': 'attachment',
+    'Content-Disposition': download ? 'attachment' : 'inline',
     'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
   };
 }
 

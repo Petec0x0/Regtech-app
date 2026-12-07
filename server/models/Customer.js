@@ -110,10 +110,16 @@ const customerSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform(_doc, ret) {
-        // Keys are internal identifiers; the browser uses the /artifacts route.
+        // Keys are internal identifiers; the browser uses the /artifact route.
+        // Booleans replace them so the UI can tell "nothing uploaded yet" from a
+        // request that would 404.
+        ret.hasThumbnail = Boolean(ret.thumbnailKey);
+        ret.hasDocument = Boolean(ret.documentKey);
+        ret.hasVideo = Boolean(ret.videoKey);
         delete ret.documentKey;
         delete ret.videoKey;
         delete ret.thumbnailKey;
+        delete ret.client;
         return ret;
       },
     },

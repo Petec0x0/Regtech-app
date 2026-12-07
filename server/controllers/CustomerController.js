@@ -158,7 +158,7 @@ async function getArtifact(req, res) {
     throw HttpError.notFound('Artifact unavailable');
   }
 
-  res.set(storage.responseHeaders(key));
+  res.set(storage.responseHeaders(key, { download: req.query.download === '1' }));
 
   const { createReadStream } = require('node:fs');
   const stream = createReadStream(absolute);
