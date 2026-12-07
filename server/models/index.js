@@ -1,7 +1,6 @@
-const User = require('./User');
-const Customer = require('./Customer');
+'use strict';
 
 module.exports = {
-    User,
-    Customer
+  User: require('./User'),
+  Customer: require('./Customer'),
 };
