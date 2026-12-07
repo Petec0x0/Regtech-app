@@ -23,4 +23,32 @@ client/yarn-debug.log*
 client/yarn-error.log*
 
 server/node_modules
-server/.env
+
+# ---------------------------------------------------------------------------
+# Secrets — never commit these. (.env was previously ignored only at server/.env;
+# this broadens it to every location and to raw key material.)
+# ---------------------------------------------------------------------------
+.env
+.env.*
+*.env
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+google-credentials*.json
+service-account*.json
+
+# ---------------------------------------------------------------------------
+# KYC artifacts — identity documents, biometric videos and face captures.
+# These are sensitive personal data (GDPR Art. 9 special categories) and must
+# never enter version control. Storage lives outside the web root and is served
+# only through the authorised streaming route.
+# ---------------------------------------------------------------------------
+server/storage/
+server/uploads/
+storage/
+uploads/
