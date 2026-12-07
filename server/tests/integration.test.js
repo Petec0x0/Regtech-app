@@ -31,6 +31,7 @@ const { User, Customer } = require('../models');
  */
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f]);
 
 let database = null;
@@ -271,12 +272,22 @@ test('uploaded artifacts are stored outside the web root under a random key', as
   const invite = await owner.post('/api/customer/onboard-customer').send({ name: 'C', email: 'g@customer.example' });
   const { linkId } = invite.body.data;
 
+  const countStored = () =>
+    Object.values(storage.CATEGORIES).reduce((total, category) => {
+      try {
+        return total + fs.readdirSync(require('node:path').join(storage.STORAGE_DIR, category)).length;
+      } catch {
+        return total;
+      }
+    }, 0);
+
+  const before = countStored();
   await request(app)
     .post('/api/onboarding/upload')
     .field(onboardingFields(linkId))
     .attach('document', JPEG, { filename: '../../evil.jpg', contentType: 'image/jpeg' })
     .attach('video', WEBM, { filename: 'face.webm', contentType: 'video/webm' })
-    .attach('thumbnail', JPEG, { filename: 'thumb.jpg', contentType: 'image/jpeg' });
+    .attach('thumbnail', PNG, { filename: 'thumb.png', contentType: 'image/png' });
 
   const record = await Customer.findOne({ linkId });
   assert.match(record.documentKey, /^documents\/[0-9a-f-]{36}\.jpg$/);
@@ -285,6 +296,57 @@ test('uploaded artifacts are stored outside the web root under a random key', as
   assert.ok(absolute.startsWith(storage.STORAGE_DIR));
   assert.ok(fs.existsSync(absolute));
   assert.ok(!absolute.includes('evil'), 'the client filename must not reach disk');
+
+  // Exactly three files appear: a submission must not orphan copies of its own input.
+  assert.equal(countStored() - before, 3, 'a submission must write exactly three artifacts');
+});
+
+/**
+ * Each stored key must point at the bytes that were uploaded for it. A duplicated
+ * `videos` entry in the controller's Promise.all silently made `thumbnailKey` refer
+ * to the liveness video, so the agent list served `video/webm` into an `<img>` and
+ * rendered nothing. Asserting only `documentKey` let it ship.
+ */
+test('each artifact key holds its own file, category and extension', async (t) => {
+  if (!(await startDatabase())) return t.skip(skipReason);
+  const app = require('../app');
+  const storage = require('../lib/storage');
+  const fs = require('node:fs');
+
+  const owner = await authenticatedAgent({ email: 'keying@example.com' });
+  const invite = await owner.post('/api/customer/onboard-customer').send({ name: 'K', email: 'k@customer.example' });
+  const { linkId } = invite.body.data;
+
+  const res = await request(app)
+    .post('/api/onboarding/upload')
+    .field(onboardingFields(linkId))
+    .attach('document', JPEG, { filename: 'passport.jpg', contentType: 'image/jpeg' })
+    .attach('video', WEBM, { filename: 'face.webm', contentType: 'video/webm' })
+    .attach('thumbnail', PNG, { filename: 'face.png', contentType: 'image/png' });
+  assert.equal(res.status, 201);
+
+  const record = await Customer.findOne({ linkId });
+  const keys = [record.documentKey, record.videoKey, record.thumbnailKey];
+  assert.equal(new Set(keys).size, 3, `artifact keys must be distinct, got ${keys.join(', ')}`);
+
+  const expected = [
+    ['documents', '.jpg', JPEG],
+    ['videos', '.webm', WEBM],
+    ['thumbnails', '.png', PNG],
+  ];
+  for (const [index, [category, extension, source]] of expected.entries()) {
+    const key = keys[index];
+    assert.ok(key.startsWith(`${category}/`), `${key} must live under ${category}/`);
+    assert.ok(key.endsWith(extension), `${key} must carry the ${extension} extension`);
+    assert.ok(Buffer.compare(fs.readFileSync(storage.resolveKey(key)), source) === 0, `${key} must hold the ${category} bytes`);
+  }
+
+  // And the artifact route agrees, on the wire, with what the model says.
+  for (const [kind, type] of [['document', 'image/jpeg'], ['video', 'video/webm'], ['thumbnail', 'image/png']]) {
+    const art = await owner.get(`/api/customer/${linkId}/artifact/${kind}`);
+    assert.equal(art.status, 200);
+    assert.equal(art.headers['content-type'], type);
+  }
 });
 
 test('the owning agent can stream a stored artifact', async (t) => {

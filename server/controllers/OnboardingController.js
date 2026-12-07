@@ -51,9 +51,12 @@ async function submitOnboarding(req, res) {
   // Write outside the web root, under names we mint. Any prior attempt's files
   // are replaced rather than accumulating.
   const previous = [customer.documentKey, customer.videoKey, customer.thumbnailKey];
+  // One entry per artifact, in the same order as `checked`. A duplicated videos
+  // entry used to sit here, so `savedThumb` received a second copy of the video and
+  // the face capture was written and then orphaned: the list thumbnail rendered the
+  // WEBM and the browser showed nothing.
   const [savedDoc, savedVideo, savedThumb] = await Promise.all([
     storage.saveBuffer(storage.CATEGORIES.documents, document.buffer, checked[0].mimetype),
-    storage.saveBuffer(storage.CATEGORIES.videos, video.buffer, checked[1].mimetype),
     storage.saveBuffer(storage.CATEGORIES.videos, video.buffer, checked[1].mimetype),
     storage.saveBuffer(storage.CATEGORIES.thumbnails, thumbnail.buffer, checked[2].mimetype),
   ]);
