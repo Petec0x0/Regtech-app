@@ -44,7 +44,12 @@ async function onboardCustomer(req, res) {
     emailResult = await sendMail({
       to: email,
       subject: `Onboarding request from ${req.user.name}`,
-      html: onboardEmail({ clientName: req.user.name, onboardingUrl }),
+      html: onboardEmail({
+        clientName: req.user.name,
+        onboardingUrl,
+        // Absolute URL: an email client cannot resolve a relative path.
+        logoUrl: new URL('/assets/logo.png', config.APP_ORIGIN).toString(),
+      }),
     });
   } catch (err) {
     console.error(`onboarding email failed for ${linkId}: ${err.message}`);

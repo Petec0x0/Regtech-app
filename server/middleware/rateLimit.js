@@ -19,32 +19,39 @@ const base = {
   message: { error: true, message: 'Too many requests, please slow down' },
 };
 
+// Tunable so an operator can tighten or relax a limit without a deploy, and so
+// automated tests can raise them. Defaults are the strict, production values.
+const limit = (name, fallback) => {
+  const value = Number.parseInt(process.env[name], 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
 /** Credential endpoints: strict, and counted separately per IP. */
 const authLimiter = rateLimit({
   ...base,
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
+  windowMs: limit('AUTH_RATE_WINDOW_MS', 15 * 60 * 1000),
+  limit: limit('AUTH_RATE_LIMIT', 10),
 });
 
 /** Stricter still on login, to blunt password spraying. */
 const loginLimiter = rateLimit({
   ...base,
-  windowMs: 15 * 60 * 1000,
-  limit: 5,
+  windowMs: limit('LOGIN_RATE_WINDOW_MS', 15 * 60 * 1000),
+  limit: limit('LOGIN_RATE_LIMIT', 5),
 });
 
 /** Self-service onboarding link is unauthenticated, so it needs a tight ceiling. */
 const onboardingLimiter = rateLimit({
   ...base,
-  windowMs: 60 * 60 * 1000,
-  limit: 10,
+  windowMs: limit('ONBOARDING_RATE_WINDOW_MS', 60 * 60 * 1000),
+  limit: limit('ONBOARDING_RATE_LIMIT', 10),
 });
 
 /** Modest global ceiling for everything else. */
 const generalLimiter = rateLimit({
   ...base,
-  windowMs: 60 * 1000,
-  limit: 120,
+  windowMs: limit('GENERAL_RATE_WINDOW_MS', 60 * 1000),
+  limit: limit('GENERAL_RATE_LIMIT', 120),
 });
 
 module.exports = { authLimiter, loginLimiter, onboardingLimiter, generalLimiter };

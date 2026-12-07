@@ -1,31 +1,109 @@
-# iwu-aku
-The Regtech app assists organizations in onboarding and building confidence within their user base, preventing fraudsters from accessing services, and meeting KYC and regulatory requirements.
+# Regtech
 
-Checkout a demo video [here](https://drive.google.com/file/d/1XRaBcHURSzjF5cLNSyjVeZc2Btc4jEAm/view?usp=sharing) 
+A KYC (know-your-customer) onboarding tool: an organisation invites a customer by
+email, the customer submits an identity document and a short liveness video, and an
+agent reviews and approves or rejects them.
 
-For the deployed version of this project visit [Regtech-hard](https://regtech-hard.herokuapp.com/)
+## Requirements
 
-### How to run this project locally
+- Node.js 20.19+ (or 22.12+)
+- MongoDB 6+
 
-Install `concurrently` globally.
+## Running it locally
 
-`npm install -g concurrently`
+Copy the example configuration and fill it in:
 
-From the terminal, navigate to the 'server' directory.
-`cd .\server\`
-
-Create a .env file in the `.\server\` directory and add your env variables
 ```bash
-SECRET_KEY=<REPLACE_WITH_YOUR_SECRET_KEY>
-JWT_SECRET=<REPLACE_WITH_YOUR_JWT_SECRET>
+cd server
+cp .env.example .env
 ```
 
-Run `npm run installAll` to install the dependencies for both server and client side.
+Generate a session secret:
 
-OR
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
 
-`npm install && cd .. && cd client && npm install`
+Paste it as `JWT_SECRET`. For local development also set `COOKIE_SECURE=false`
+(cookies marked Secure are refused over plain HTTP) and leave `MAIL_DRY_RUN=true`
+so invitation links are logged instead of emailed.
 
-To start up the application run `npm run dev`
+Install both workspaces and start the API and the SPA:
 
-Open in your browser `http://localhost:3000`
+```bash
+npm --prefix server install
+npm --prefix client install
+npm --prefix server run dev     # API on http://localhost:8080
+npm --prefix client run dev     # SPA on http://localhost:5173
+```
+
+Open **http://localhost:5173**. The Vite dev server proxies `/api` to the API.
+
+| Script | Location | Purpose |
+| --- | --- | --- |
+| `npm run dev` | server | API with `node --watch` |
+| `npm test` | server | 46 unit, security and integration tests |
+| `npm run build` | client | Production bundle into `client/build` |
+| `npm start` | server | Serve the API and `client/build` together |
+
+To run the whole app from one origin, build the client and then start the server;
+the server serves `client/build` and the API on port 8080.
+
+## How the pieces fit
+
+```
+server/
+  config/env.js      validated configuration; the app refuses to boot without it
+  lib/storage.js     KYC artifacts: opaque keys, written outside the web root
+  lib/fileType.js    upload content-type decided by magic bytes, not headers
+  lib/tokens.js      HS256 sessions, revocation via tokenVersion
+  middleware/        auth, CSRF origin check, rate limits, upload limits, errors
+  services/          mailer, face-verification decision logic
+  views/             invitation email (escaping substitutions)
+client/src/
+  api.js             the only place that calls the API
+  auth.jsx           session state and protected routes
+```
+
+Uploaded documents and videos live in `server/storage/` (git-ignored, outside any
+statically served directory) under random UUID names. They are reachable only
+through `GET /api/customer/:linkId/artifact/:kind`, which requires an authenticated
+session belonging to the customer's owner.
+
+### Verification
+
+The face comparison that runs in the applicant's browser is **not** a verification
+result — the applicant controls that code. It is stored as `clientReported` for
+audit only. `verification.status` is written exclusively by
+`services/faceVerification.js`, and while `REQUIRE_SERVER_SIDE_VERIFICATION=true`
+an applicant whose status is `unverified` cannot be approved.
+
+To make verification authoritative, point `FACE_VERIFY_URL` at a service that
+accepts two images and returns `{ "distance": <number> }`. Distances at or below
+`FACE_MATCH_MAX_DISTANCE` become `verified`. Running the embedding model inside the
+API process is not viable: `@tensorflow/tfjs-node` has no prebuilt binary for
+current Node and its native build fails, so the model belongs in a worker the API
+calls over HTTP.
+
+## Tests
+
+```bash
+npm test
+```
+
+Integration tests spin up an in-memory MongoDB (downloaded on first run). To use a
+real one instead, set `TEST_DB_URL`. They never target `DB_HOST`, because they
+delete documents.
+
+## Security notes
+
+- The server sets a Content-Security-Policy permitting `'self'` only. **This
+  affects OCR**: tesseract.js fetches its worker, WASM core and language data from a
+  CDN, which the policy blocks. To enable document text extraction, host those
+  assets under `client/public/tesseract/` and set `VITE_TESSERACT_BASE_URL`. OCR
+  failure is non-fatal — the applicant types their details instead.
+- Rate limits are keyed on client IP. Behind a load balancer or reverse proxy, set
+  `trust proxy` in `server/app.js` to the hop count, or every request appears to
+  come from the proxy and the limits collapse together.
+- `COOKIE_SECURE` must be true in production; the server refuses to start in
+  production with it disabled.
