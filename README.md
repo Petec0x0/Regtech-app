@@ -42,8 +42,9 @@ Open **http://localhost:5173**. The Vite dev server proxies `/api` to the API.
 | Script | Location | Purpose |
 | --- | --- | --- |
 | `npm run dev` | server | API with `node --watch` |
-| `npm test` | server | 46 unit, security and integration tests |
+| `npm test` | server | 47 unit, security and integration tests |
 | `npm run build` | client | Production bundle into `client/build` |
+| `npm run vendor:tesseract` | client | Copy the OCR worker and WASM core into `public/tesseract/` (see Security notes) |
 | `npm start` | server | Serve the API and `client/build` together |
 
 To run the whole app from one origin, build the client and then start the server;
@@ -97,11 +98,18 @@ delete documents.
 
 ## Security notes
 
-- The server sets a Content-Security-Policy permitting `'self'` only. **This
-  affects OCR**: tesseract.js fetches its worker, WASM core and language data from a
-  CDN, which the policy blocks. To enable document text extraction, host those
-  assets under `client/public/tesseract/` and set `VITE_TESSERACT_BASE_URL`. OCR
-  failure is non-fatal — the applicant types their details instead.
+- The server sets a Content-Security-Policy permitting `'self'` only, and the app
+  loads nothing from a third-party origin — nothing needs to. Montserrat is
+  self-hosted in `client/public/fonts/`; it used to be a blocked
+  `fonts.googleapis.com` `@import`, which meant the app never rendered in its own
+  font.
+- **This also affects OCR.** Run `npm run vendor:tesseract` in `client/` to copy
+  tesseract.js's worker and WASM core from `node_modules` into
+  `public/tesseract/`, which the policy permits. Language data is not a dependable
+  npm package, so `eng.traineddata.gz` must be placed there once by an operator —
+  the script prints the exact command. Until it is present OCR stays off and the
+  applicant types their details; that path is deliberate, not an error.
+  `VITE_TESSERACT_BASE_URL` overrides the `/tesseract` prefix.
 - Rate limits are keyed on client IP. Behind a load balancer or reverse proxy, set
   `trust proxy` in `server/app.js` to the hop count, or every request appears to
   come from the proxy and the limits collapse together.
