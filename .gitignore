@@ -11,6 +11,10 @@ client/coverage
 # production
 client/build
 
+# Third-party OCR assets, copied out of node_modules by `npm run vendor:tesseract`.
+# Regenerable build input, and the language data is a 4 MB+ binary.
+client/public/tesseract/
+
 # misc
 client/.DS_Store
 client/.env.local

@@ -7,17 +7,26 @@
  * so step 1 of onboarding simply died with no message. Extraction is now best-effort:
  * on any failure it returns null and the applicant types the details themselves.
  *
- * Note on asset hosting: tesseract.js pulls its worker script, WASM core and English
- * language data from a CDN unless you point it elsewhere. The server's
- * Content-Security-Policy only permits 'self', so to enable OCR in production, host
- * those three assets under client/public/tesseract/ and set VITE_TESSERACT_BASE_URL
- * accordingly (or add the CDN origin to the CSP in server/app.js, which is weaker).
+ * Assets are loaded from this origin, never a CDN. The server sends
+ * `script-src 'self'; worker-src 'self' blob:`, which refuses the jsDelivr worker
+ * tesseract.js reaches for by default, so `npm run vendor:tesseract` copies the
+ * worker and WASM core into `public/tesseract/`. English language data has to be
+ * placed there by an operator (the script prints the command). If any of it is
+ * absent, this function fails and onboarding falls back to manual entry.
+ *
+ * Nothing here is a security control: MRZ output only prefills a form the applicant
+ * confirms, and the server re-validates every field.
  */
 
 const DEFAULT_TIMEOUT_MS = 45000;
-const CDN_BASE = 'https://cdn.jsdelivr.net/npm';
 
-const tesseralBaseUrl = () => import.meta.env.VITE_TESSERACT_BASE_URL || `${CDN_BASE}/tesseract.js`;
+/** Directory produced by `npm run vendor:tesseract`. */
+const TESSERACT_BASE = '/tesseract';
+
+const tesseractPaths = () => {
+  const base = (import.meta.env.VITE_TESSERACT_BASE_URL || TESSERACT_BASE).replace(/\/+$/, '');
+  return { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base };
+};
 
 /**
  * @param {File|string} image
@@ -29,9 +38,7 @@ export const dataFromImage = async (image) => {
     const { createWorker } = await import('tesseract.js');
 
     worker = await createWorker('eng', 1, {
-      workerPath: `${tesseralBaseUrl()}/dist/worker.min.js`,
-      corePath: `${CDN_BASE}/tesseract.js-core`,
-      langPath: `${CDN_BASE}/tesseract-lang`,
+      ...tesseractPaths(),
       logger: () => {},
       errorHandler: () => {},
     });
@@ -55,7 +62,12 @@ export const dataFromImage = async (image) => {
 
     return normalise(parsed);
   } catch (err) {
-    console.warn('MRZ extraction skipped:', err.message);
+    // tesseract.js rejects with plain objects on some failure paths, so `err.message`
+    // can be undefined — which made this impossible to diagnose from the console.
+    const detail = err instanceof Error ? err.message : safeStringify(err);
+    console.warn(
+      `MRZ extraction skipped (${detail}). If tesseract assets have not been installed yet, run \`npm run vendor:tesseract\`.`
+    );
     return null;
   } finally {
     // Without this the worker keeps a live WASM instance on a low-end phone.
@@ -66,6 +78,14 @@ export const dataFromImage = async (image) => {
     }
   }
 };
+
+function safeStringify(value) {
+  try {
+    return typeof value === 'string' ? value : JSON.stringify(value) || String(value);
+  } catch {
+    return String(value);
+  }
+}
 
 function withTimeout(promise, ms, message) {
   return Promise.race([

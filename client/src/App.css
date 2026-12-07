@@ -1,5 +1,8 @@
 body {
-  font-family: montserrat, arial, verdana;
+  /* Montserrat is self-hosted in styles/fonts.css; the rest is a local fallback
+     chain so the page still renders correctly if the font file is unavailable. */
+  font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
 }
 
 .logo-text {
