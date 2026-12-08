@@ -1,4 +1,4 @@
-const onboardEmail = `
+const onboardEmailTemplate = `
     
     <!doctype html>
     <html>
@@ -351,7 +351,7 @@ const onboardEmail = `
                     <table role="presentation" border="0" cellpadding="0" cellspacing="0">
                         <tr>
                         <td>
-                            <img src="http://127.0.0.1:3000/assets/logo.png" 
+                            <img src="{{LOGO_URL}}" 
                                 alt="Useful alt text" width="60" height="60" 
                                 border="0" style="border:0; outline:none; text-decoration:none; display:block;" 
                             />
@@ -408,4 +408,44 @@ const onboardEmail = `
     `;
     
     
-module.exports = onboardEmail;
+/**
+ * Renders the invitation email.
+ *
+ * The client name is the inviter's account name, which is user-controlled at
+ * registration, and it used to be substituted straight into the HTML with a
+ * regex. A display name such as `<img src=x onerror=...>` therefore became HTML
+ * injection inside an email that appears to come from your own domain. All
+ * substitutions are now escaped, and the link is checked to be a real http(s) URL.
+ */
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
+function safeExternalUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '#';
+    return url.toString();
+  } catch {
+    return '#';
+  }
+}
+
+module.exports = function onboardEmail({ clientName, onboardingUrl, logoUrl = '' } = {}) {
+  return onboardEmailTemplate
+    .replaceAll('<CLIENTNAME>', escapeHtml(clientName))
+    .replaceAll('<LINK>', escapeAttr(safeExternalUrl(onboardingUrl)))
+    .replaceAll('{{LOGO_URL}}', escapeAttr(logoUrl));
+};
+
+module.exports.escapeHtml = escapeHtml;

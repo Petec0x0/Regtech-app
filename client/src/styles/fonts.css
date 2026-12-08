@@ -1,0 +1,16 @@
+﻿/*
+ * Montserrat, self-hosted.
+ *
+ * This used to be `@import url(https://fonts.googleapis.com/css?family=Montserrat)`
+ * inside customer-onboarding.css. That request is blocked by the app's CSP
+ * (`style-src 'self'`), so the font never actually loaded, and shipping a KYC form
+ * that phones home to a third-party font CDN on every page view is undesirable
+ * regardless. The variable file covers weights 400-700 in one request.
+ */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/montserrat-latin-var.woff2') format('woff2');
+}

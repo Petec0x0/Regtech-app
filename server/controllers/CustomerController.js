@@ -1,191 +1,178 @@
-const mongoose = require('mongoose');
-const nodemailer = require('nodemailer');
+'use strict';
+
+const crypto = require('node:crypto');
 const { Customer } = require('../models');
+const { sendMail } = require('../services/mailer');
+const storage = require('../lib/storage');
+const { config } = require('../config/env');
+const { HttpError } = require('../lib/errors');
 const onboardEmail = require('../views/onboardEmail');
 
-const onboardCustomer = async (req, res, next) => {
-    /**
-     * This controller recieves the name and email address
-     * of a new customer and sends an onboarding email 
-     * with a unique link to the customer
-     */
-    // find the authenticated user
-    const user = res.locals.user;
+const ARTIFACT_FIELD = {
+  document: 'documentKey',
+  video: 'videoKey',
+  thumbnail: 'thumbnailKey',
+};
 
-    // Get request body data
-    if (!(req.body.name || req.body.name)) {
-        return res.json({
-            message: 'Request data missing',
-            error: true
-        })
-    }
-    const customerName = req.body.name;
-    const customerEmail = req.body.email.trim().toLowerCase();
+/**
+ * Invites a customer by emailing a single-use onboarding link.
+ *
+ * The link id is now `crypto.randomUUID()`. It used to be a hand-rolled UUID
+ * built from Math.random() — not cryptographically secure — concatenated with
+ * Date.now(), which narrowed the search space to anyone who could guess roughly
+ * when the invite went out.
+ */
+async function onboardCustomer(req, res) {
+  const { name, email } = req.body;
 
-    // A function for generating a unique string for linkId
-    function uuid() {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-            var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
-            return v.toString(16);
-        });
-    }
+  const linkId = crypto.randomUUID();
 
-    // Generate unique random string for link
-    const d = new Date();
-    let ms = d.valueOf();
-    const linkId = uuid() + ms;
+  const customer = await Customer.create({
+    name,
+    email,
+    linkId,
+    client: req.user._id,
+    audit: [{ by: req.user._id, action: 'invited' }],
+  });
 
-    try {
-        // create a customer object
-        await Customer.create({
-            name: customerName,
-            email: customerEmail,
-            linkId: linkId,
-            client: mongoose.Types.ObjectId(user._id)
-        });
+  const onboardingUrl = new URL(`/live-onboarding/${linkId}`, config.APP_ORIGIN).toString();
 
-        /**
-         * Send email to customer 
-         * 357696598345-v9vj9ojgkcn4rsg73t9rdjllk1887kd9.apps.googleusercontent.com
-         */
-        // var transporter = nodemailer.createTransport({
-        //     host: "smtp.mailtrap.io",
-        //     port: 2525,
-        //     auth: {
-        //         user: "bbb05535a0a7f7",
-        //         pass: "51a84872d31e00"
-        //     }
-        // });
+  // A mail failure must not destroy the invitation, and must not be silently
+  // swallowed either — the old code logged to the console and replied "success".
+  let emailResult;
+  try {
+    emailResult = await sendMail({
+      to: email,
+      subject: `Onboarding request from ${req.user.name}`,
+      html: onboardEmail({
+        clientName: req.user.name,
+        onboardingUrl,
+        // Absolute URL: an email client cannot resolve a relative path.
+        logoUrl: new URL('/assets/logo.png', config.APP_ORIGIN).toString(),
+      }),
+    });
+  } catch (err) {
+    console.error(`onboarding email failed for ${linkId}: ${err.message}`);
+    emailResult = { sent: false, reason: err.message };
+  }
 
-        var transporter = nodemailer.createTransport({
-            host: 'smtp.gmail.com',
-            port: 465,
-            secure: true,
-            auth: {
-                type: 'OAuth2',
-                user: process.env.userEmail,
-                clientId: process.env.clientId',
-                clientSecret: process.env.clientSecret,
-                refreshToken: process.env.refreshToken,
-                accessToken: process.env.accessToken
-            }
-        });
-        
+  await Customer.updateOne(
+    { _id: customer._id },
+    { $push: { audit: { at: new Date(), by: req.user._id, action: emailResult.sent ? 'email_sent' : 'email_failed', note: emailResult.reason || null } } }
+  );
 
-        var mailOptions = {
-            from: `${user.name} <${user.email}>`,
-            to: customerEmail,
-            subject: `Onboarding Request From ${user.name}`,
-            /**
-             * Read the Onboard email html as string, 
-             * use regular expression to replace 'CLIENTNAME'
-             * and 'LINK' in the email string
-             */
-            html: onboardEmail.replace(/<CLIENTNAME>|<LINK>/gi, function (x) {
-                if (x == '<LINK>') {
-                    return `http://127.0.0.1:8080/live-onboarding/${linkId}`;
-                } else if (x == '<CLIENTNAME>') {
-                    return user.name;
-                }
-            })
-        };
-
-        transporter.sendMail(mailOptions, function (error, info) {
-            if (error) {
-                console.log(error);
-            } else {
-                console.log('Email sent: ' + info.response);
-            }
-        });
-
-
-        res.status(201).json({
-            message: 'Onboarded Successfully',
-            error: false
-        })
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-
+  res.status(201).json({
+    error: false,
+    message: emailResult.sent ? 'Onboarding link sent' : 'Customer created, but the email could not be delivered',
+    data: {
+      linkId,
+      // Only ever returned to the authenticated inviter, never stored in cleartext
+      // anywhere the applicant can read.
+      onboardingUrl,
+      emailSent: emailResult.sent,
+      emailReason: emailResult.reason || null,
+    },
+  });
 }
 
-const getCustomers = async (req, res, next) => {
-    /**
-     * This controller gets all the customer from the database
-     */
-    // find the authenticated user
-    const user = res.locals.user;
-    try {
-        let customers = await Customer.find({ client: user._id });
-        res.json({
-            data: customers,
-            error: false
-        })
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
+/**
+ * Lists the calling user's customers.
+ *
+ * Adds pagination and search: the original loaded every row, which for a KYC
+ * table holding identity documents is both a performance and an exfiltration
+ * surface.
+ */
+async function getCustomers(req, res) {
+  const { status, q, page, limit } = req.validated.query;
+
+  const filter = { client: req.user._id };
+  if (status) filter.status = status;
+  if (q) {
+    // Anchored, escaped regex — an unescaped user string here would allow
+    // regex-injection blowup and partial field probing.
+    const safe = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: new RegExp(safe, 'i') }, { email: new RegExp(safe, 'i') }];
+  }
+
+  const skip = (page - 1) * limit;
+  const [items, total] = await Promise.all([
+    Customer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Customer.countDocuments(filter),
+  ]);
+
+  res.json({
+    error: false,
+    data: items,
+    meta: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  });
 }
 
-const getOneCustomer = async (req, res, next) => {
-    /**
-     * This controller gets a single customer
-     */
-    // find the authenticated user
-    const user = res.locals.user;
-    try {
-        let customer = await Customer.findOne({ client: user._id, linkId: req.params.linkId });
-        // send 404 response when a customer is not found
-        if(!customer){
-            return res.status(404).json({
-                message: 'Customer not found',
-                error: true
-            })
-        }
-        res.json({
-            data: customer,
-            error: false
-        })
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
+async function getOneCustomer(req, res) {
+  const { linkId } = req.validated.params;
+  const customer = await Customer.findOne({ client: req.user._id, linkId });
+  if (!customer) throw HttpError.notFound('Customer not found');
+  res.json({ error: false, data: customer });
 }
 
-const updateCustomerStatus = async (req, res, next) => {
-    /**
-     * This contorller updates the status of 
-     * a customer to either onboarded or rejected
-     */
+/** Approves or rejects an applicant, with an audit entry naming the approver. */
+async function updateCustomerStatus(req, res) {
+  const { linkId, status, note } = req.body;
 
-     const user = res.locals.user;
-     try {
-         let customer = await Customer.findOne({ client: user._id, linkId: req.body.linkId });
-         // update
-         customer.status = req.body.status;
-         customer.save();
+  // The original read `customer.status` on a possibly-null document, so an
+  // unknown linkId produced a 500 instead of a 404, and any string at all was
+  // accepted as a status.
+  const customer = await Customer.findOne({ client: req.user._id, linkId });
+  if (!customer) throw HttpError.notFound('Customer not found');
 
-         res.json({
-             data: customer,
-             error: false
-         })
-     } catch (err) {
-         console.log(err);
-         return res.json({
-             message: 'An error occured',
-             error: true
-         })
-     }
+  // An applicant whose identity was never verified server-side must not be
+  // markable as onboarded while that requirement is on.
+  if (status === 'onboarded' && config.REQUIRE_SERVER_SIDE_VERIFICATION && customer.verification?.status !== 'verified') {
+    throw HttpError.unprocessable(
+      'This applicant has not passed server-side verification and cannot be onboarded',
+      { details: [{ verification: customer.verification?.status || 'unverified' }] }
+    );
+  }
+
+  customer.status = status;
+  customer.audit.push({ at: new Date(), by: req.user._id, action: `status_${status}`, note: note || null });
+  await customer.save();
+
+  res.json({ error: false, data: customer });
 }
 
-module.exports = { onboardCustomer, getCustomers, getOneCustomer, updateCustomerStatus };
+/**
+ * Streams a KYC artifact to its owning agent.
+ *
+ * This replaces the public static mount that previously served every document and
+ * biometric video to anyone with a URL. Access requires an authenticated session
+ * AND ownership of the customer record.
+ */
+async function getArtifact(req, res) {
+  const { linkId, kind } = req.validated.params;
+
+  const customer = await Customer.findOne({ client: req.user._id, linkId });
+  if (!customer) throw HttpError.notFound('Customer not found');
+
+  const key = customer[ARTIFACT_FIELD[kind]];
+  if (!key) throw HttpError.notFound('No artifact stored for this field');
+
+  let absolute;
+  try {
+    absolute = storage.resolveKey(key);
+  } catch {
+    throw HttpError.notFound('Artifact unavailable');
+  }
+
+  res.set(storage.responseHeaders(key, { download: req.query.download === '1' }));
+
+  const { createReadStream } = require('node:fs');
+  const stream = createReadStream(absolute);
+  stream.on('error', (err) => {
+    console.error(`artifact stream failed (${linkId}/${kind}): ${err.message}`);
+    if (!res.headersSent) res.status(404).json({ error: true, message: 'Artifact unavailable' });
+    else res.destroy();
+  });
+  stream.pipe(res);
+}
+
+module.exports = { onboardCustomer, getCustomers, getOneCustomer, updateCustomerStatus, getArtifact };

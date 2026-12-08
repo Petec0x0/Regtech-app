@@ -1,68 +1,62 @@
-const express = require("express");
-const path = require("path");
-const bodyParser = require('body-parser')
-const cookieParser = require('cookie-parser');
-const mongoose = require("mongoose");
-require('dotenv').config();
-const verifyClient = require('./middlewares/verifyClient');
-const AuthRoute = require('./routes/auth');
-const CustomerRoute = require('./routes/customer');
-const CustomerOnboardingRoute = require('./routes/customerOnboarding');
+'use strict';
 
-const app = express();
-// const cors = require("cors");
-// var corsOptions = {
-//   origin: "http://localhost:8081"
-// };
-// app.use(cors(corsOptions));
+// Loads and validates configuration first. If the environment is wrong this exits
+// here with a readable message, instead of failing later inside a request handler
+// the way an undefined JWT_SECRET used to.
+const { config } = require('./config/env');
 
-// Increse file upload limit size
-app.use(bodyParser.json({limit: '50mb', strict: false}));
-app.use(bodyParser.urlencoded({limit: '50mb', extended: true}));
+const mongoose = require('mongoose');
+const app = require('./app');
 
-// // parse requests of content-type - application/json
-// app.use(express.json());
-// // parse requests of content-type - application/x-www-form-urlencoded
-// app.use(express.urlencoded({ extended: true }));
-// middleware for parsing cookie from the request
-app.use(cookieParser());
-//When you navigate to the root page, it would use the built react-app
-app.use(express.static(path.resolve(__dirname, "../client/build")));
-// make a directory accessible as a public dir
-app.use('/assets', express.static('assets'));
-app.use('/uploads', express.static('uploads'));
+let server;
 
+async function start() {
+  try {
+    // useNewUrlParser / useUnifiedTopology were removed in Mongoose 7 and were
+    // deprecated long before; the old connection options are simply gone.
+    await mongoose.connect(config.DB_HOST, { serverSelectionTimeoutMS: 10000 });
+    console.log('Database connection established');
+  } catch (err) {
+    console.error('Database connection failed:', err.message);
+    console.error('Check DB_HOST in server/.env and that the database is reachable.');
+    process.exit(1);
+  }
 
-// Database connection
-// Store the DB_HOST value as a variable
-const DB_HOST = process.env.DB_HOST;
-mongoose.connect(DB_HOST, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true
-})
+  server = app.listen(config.PORT, () => {
+    console.log(`Server is running on port ${config.PORT} (${config.NODE_ENV})`);
+  });
+}
 
-const db = mongoose.connection;
+async function shutdown(signal) {
+  console.log(`${signal} received, shutting down`);
+  const timer = setTimeout(() => process.exit(1), 10000);
+  timer.unref();
+  try {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await mongoose.connection.close();
+    clearTimeout(timer);
+    process.exit(0);
+  } catch (err) {
+    console.error('Shutdown error:', err.message);
+    process.exit(1);
+  }
+}
 
-db.on('error', (err) => {
-  console.log("PLEASE MAKE SURE YOU'RE CONNECTED TO THE INTERNET (DATABASE IS ON A REMOTE SERVER)")
-  console.log(err);
-})
-db.once('open', () => {
-  console.log('Database connection established');
-})
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-
-// Routes
-app.use('/api/auth', AuthRoute);
-app.use('/api/customer', verifyClient, CustomerRoute);
-app.use('/api/onboarding', CustomerOnboardingRoute);
-app.get('/*', (req, res) => {
-  res.sendFile(path.join(__dirname, '../client/build', 'index.html'));
+// An unawaited rejection used to be the normal failure mode here: the original
+// called mongoose.connect() and never awaited or caught it, so a bad DB_HOST
+// produced a silent unhandled rejection while the HTTP server started anyway.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
+  process.exit(1);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+  process.exit(1);
 });
 
-// set port, listen for requests
-const PORT = process.env.PORT || 8080;
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}.`);
-});
+if (require.main === module) start();
 
+module.exports = { start, shutdown };

@@ -1,6 +1,4 @@
-/*custom font*/
-@import url(https://fonts.googleapis.com/css?family=Montserrat);
-
+/* Montserrat is declared in src/styles/fonts.css and imported globally. */
 
 /*form styles*/
 #msform {
@@ -23,10 +21,15 @@
     position: relative;
 }
 
-Hide all except first fieldset
-#msform fieldset:not(:first-of-type) {
-    display: none;
-}
+/*
+ * The original jQuery template hid inactive steps with
+ *   #msform fieldset:not(:first-of-type) { display: none }
+ * React does that instead with an inline style on each fieldset, and an active step
+ * sets display to '' (i.e. no inline declaration at all), so keeping that rule would
+ * win for steps two and three and the wizard would never advance past the first
+ * screen. It used to sit here as uncommented prose, which made the selector invalid
+ * and got the whole rule dropped by the browser — accidentally correct.
+ */
 
 /*inputs*/
 #msform input, #msform textarea {
@@ -36,7 +39,7 @@ Hide all except first fieldset
     margin-bottom: 10px;
     width: 100%;
     box-sizing: border-box;
-    font-family: montserrat;
+    font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
     color: #2C3E50;
     font-size: 13px;
 }
